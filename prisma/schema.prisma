@@ -1,0 +1,318 @@
+// ===============================
+// PRISMA SETUP
+// ===============================
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ===============================
+// ENUMS
+// ===============================
+enum UserRole {
+  DEVOTEE
+  PRIEST
+  VENDOR
+  ADMIN
+}
+
+enum BookingStatus {
+  REQUESTED
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  REFUNDED
+  FAILED
+}
+
+enum PujaMode {
+  OFFLINE
+  ONLINE
+}
+
+enum DeityType {
+  SHIVA
+  VISHNU
+  BOTH
+}
+
+enum TransactionType {
+  CUSTOMER_PAYMENT
+  PRIEST_PAYOUT
+  PLATFORM_COMMISSION
+  REFUND
+  ADJUSTMENT
+}
+
+// ===============================
+// USER
+// ===============================
+model User {
+  id        String   @id @default(uuid())
+  name      String
+  phone     String   @unique
+  email     String?  @unique
+  role      UserRole
+  language  String   @default("en")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  priestProfile PriestProfile?
+  vendorProfile Vendor?
+  bookings      Booking[]         @relation("UserBookings")
+  orders        Order[]
+  callbacks     CallbackRequest[]
+}
+
+// ===============================
+// PRIEST PROFILE
+// ===============================
+model PriestProfile {
+  id                  String    @id @default(uuid())
+  userId              String    @unique
+  bio                 String?
+  experienceYears     Int
+  languages           String[]
+  deitySpecialization DeityType
+  isVerified          Boolean   @default(false)
+  city                String
+  state               String
+  rating              Float     @default(0)
+  totalBookings       Int       @default(0)
+
+  user         User               @relation(fields: [userId], references: [id])
+  rituals      Ritual[]
+  availability AvailabilitySlot[]
+  bookings     Booking[]
+  reviews      Review[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ===============================
+// RITUALS / SERVICES
+// ===============================
+model Ritual {
+  id          String   @id @default(uuid())
+  priestId    String
+  name        String
+  description String?
+  durationMin Int
+  price       Int
+  pujaMode    PujaMode @default(OFFLINE)
+  isActive    Boolean  @default(true)
+
+  priest    PriestProfile @relation(fields: [priestId], references: [id])
+  bookings  Booking[]
+  createdAt DateTime      @default(now())
+}
+
+// ===============================
+// AVAILABILITY & CALENDAR
+// ===============================
+model AvailabilitySlot {
+  id        String   @id @default(uuid())
+  priestId  String
+  date      DateTime
+  startTime DateTime
+  endTime   DateTime
+  isBooked  Boolean  @default(false)
+
+  priest   PriestProfile @relation(fields: [priestId], references: [id])
+  bookings Booking[]
+
+  createdAt DateTime @default(now())
+
+  @@index([priestId, date])
+}
+
+// ===============================
+// BOOKINGS
+// ===============================
+model Booking {
+  id        String        @id @default(uuid())
+  devoteeId String
+  priestId  String
+  ritualId  String
+  slotId    String
+  status    BookingStatus @default(REQUESTED)
+
+  pujaMode    PujaMode @default(OFFLINE)
+  pujaAddress String?
+  city        String
+  state       String
+
+  advanceAmount Int
+  totalAmount   Int
+  scheduledAt   DateTime
+
+  payments      Payment[]
+  transactions  Transaction[]
+  order         Order?
+  reviews       Review[]
+  reassignments BookingReassignment[]
+
+  devotee User             @relation("UserBookings", fields: [devoteeId], references: [id])
+  priest  PriestProfile    @relation(fields: [priestId], references: [id])
+  ritual  Ritual           @relation(fields: [ritualId], references: [id])
+  slot    AvailabilitySlot @relation(fields: [slotId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ===============================
+// PAYMENTS (GATEWAY EVENTS)
+// ===============================
+model Payment {
+  id          String        @id @default(uuid())
+  bookingId   String
+  amount      Int
+  status      PaymentStatus
+  provider    String // razorpay, stripe
+  providerRef String?
+  isAdvance   Boolean       @default(false)
+
+  booking      Booking       @relation(fields: [bookingId], references: [id])
+  transactions Transaction[]
+
+  createdAt DateTime @default(now())
+}
+
+// ===============================
+// TRANSACTIONS (ACCOUNTING LEDGER)
+// ===============================
+model Transaction {
+  id        String          @id @default(uuid())
+  bookingId String?
+  paymentId String?
+  userId    String? // devotee or priest
+  vendorId  String? // ecommerce payouts
+  type      TransactionType
+  amount    Int // always positive
+  currency  String          @default("INR")
+  reference String?
+  notes     String?
+
+  booking Booking? @relation(fields: [bookingId], references: [id])
+  payment Payment? @relation(fields: [paymentId], references: [id])
+
+  createdAt DateTime @default(now())
+}
+
+// ===============================
+// REVIEWS & FEEDBACK
+// ===============================
+model Review {
+  id        String  @id @default(uuid())
+  bookingId String
+  priestId  String
+  rating    Int
+  comment   String?
+  isPublic  Boolean @default(false)
+
+  booking Booking       @relation(fields: [bookingId], references: [id])
+  priest  PriestProfile @relation(fields: [priestId], references: [id])
+
+  createdAt DateTime @default(now())
+}
+
+// ===============================
+// BOOKING REASSIGNMENT (ADMIN AUDIT)
+// ===============================
+model BookingReassignment {
+  id          String  @id @default(uuid())
+  bookingId   String
+  oldPriestId String
+  newPriestId String
+  reason      String?
+  changedBy   String // admin userId
+
+  booking Booking @relation(fields: [bookingId], references: [id])
+
+  createdAt DateTime @default(now())
+}
+
+// ===============================
+// CALLBACK REQUESTS
+// ===============================
+model CallbackRequest {
+  id     String  @id @default(uuid())
+  userId String?
+  phone  String
+  reason String?
+  status String  @default("PENDING")
+
+  user User? @relation(fields: [userId], references: [id])
+
+  createdAt DateTime @default(now())
+}
+
+// ===============================
+// MULTI-VENDOR ECOMMERCE
+// ===============================
+model Vendor {
+  id       String  @id @default(uuid())
+  userId   String  @unique
+  name     String
+  city     String
+  state    String
+  isActive Boolean @default(true)
+
+  user     User      @relation(fields: [userId], references: [id])
+  products Product[]
+  orders   Order[]
+
+  createdAt DateTime @default(now())
+}
+
+model Product {
+  id          String  @id @default(uuid())
+  vendorId    String
+  name        String
+  description String?
+  price       Int
+  stock       Int
+  isActive    Boolean @default(true)
+
+  vendor     Vendor      @relation(fields: [vendorId], references: [id])
+  orderItems OrderItem[]
+
+  createdAt DateTime @default(now())
+}
+
+model Order {
+  id          String  @id @default(uuid())
+  userId      String
+  vendorId    String
+  bookingId   String? @unique
+  totalAmount Int
+
+  user    User     @relation(fields: [userId], references: [id])
+  vendor  Vendor   @relation(fields: [vendorId], references: [id])
+  booking Booking? @relation(fields: [bookingId], references: [id])
+
+  items OrderItem[]
+
+  createdAt DateTime @default(now())
+}
+
+model OrderItem {
+  id        String @id @default(uuid())
+  orderId   String
+  productId String
+  quantity  Int
+  price     Int
+
+  order   Order   @relation(fields: [orderId], references: [id])
+  product Product @relation(fields: [productId], references: [id])
+}
